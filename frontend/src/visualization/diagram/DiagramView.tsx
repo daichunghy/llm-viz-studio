@@ -227,6 +227,9 @@ export default function DiagramView({ model }: { model: string }) {
   }, [])
   // Model Comparison Modal State
   const [showCompareModal, setShowCompareModal] = useState(false)
+  const compareTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const compareInputRef = useRef<HTMLInputElement>(null)
+  const placingCompareFocus = useRef(false)
   const [compareModel, setCompareModel] = useState('HuggingFaceTB/SmolLM2-1.7B')
   const [compareSpec, setCompareSpec] = useState<ArchSpec | null>(null)
   const [compareLoading, setCompareLoading] = useState(false)
@@ -239,6 +242,42 @@ export default function DiagramView({ model }: { model: string }) {
 
   // UI Panels & Canvas Viewport
   const [showInference, setShowInference] = useState(false)
+  const shortcutDialogRef = useRef<HTMLDialogElement>(null)
+  const shortcutCloseRef = useRef<HTMLButtonElement>(null)
+  const shortcutTriggerRef = useRef<Element | null>(null)
+  const shortcutButtonRef = useRef<HTMLButtonElement>(null)
+
+  const openShortcuts = (trigger: Element) => {
+    const dialog = shortcutDialogRef.current
+    if (!dialog || dialog.open || showInference || showCompareModal) return
+    shortcutTriggerRef.current = trigger
+    dialog.showModal()
+    shortcutCloseRef.current?.focus()
+  }
+
+  const restoreShortcutFocus = () => {
+    const trigger = shortcutTriggerRef.current
+    if (!trigger) return
+    shortcutTriggerRef.current = null
+    if (trigger.isConnected && (trigger instanceof HTMLElement || trigger instanceof SVGElement)) {
+      trigger.focus({ preventScroll: true })
+    } else {
+      shortcutButtonRef.current?.focus({ preventScroll: true })
+    }
+  }
+  const tourTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  const closeShortcuts = () => {
+    shortcutDialogRef.current?.close()
+    restoreShortcutFocus()
+  }
+
+  useEffect(() => {
+    if (showInference) return
+    const trigger = tourTriggerRef.current
+    tourTriggerRef.current = null
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+  }, [showInference])
   const [spatial, setSpatial] = useState(() => new URLSearchParams(window.location.search).get('view') === '3d')
   const [showExportMenu, setShowExportMenu] = useState(false)
   const exportRef = useRef<HTMLDivElement>(null)
@@ -331,6 +370,22 @@ export default function DiagramView({ model }: { model: string }) {
       document.removeEventListener('keydown', onKeyDown)
     }
   }, [])
+
+  useEffect(() => {
+    if (showCompareModal) {
+      // Place focus without opening suggestions or starting an extra search.
+      placingCompareFocus.current = true
+      compareInputRef.current?.focus({ preventScroll: true })
+      placingCompareFocus.current = false
+      return
+    }
+
+    const trigger = compareTriggerRef.current
+    if (!trigger) return
+    compareTriggerRef.current = null
+    setShowCompareSuggestions(false)
+    if (trigger.isConnected) trigger.focus({ preventScroll: true })
+  }, [showCompareModal])
 
   // Search Hugging Face only while the comparison input is active.
   useEffect(() => {
@@ -1164,7 +1219,48 @@ export default function DiagramView({ model }: { model: string }) {
   }
 
   return (
-    <div className="interactive-diagram-workspace">
+    <div
+      className="interactive-diagram-workspace"
+      onKeyDown={event => {
+        if (event.key !== '?' || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing ||
+          event.ctrlKey || event.metaKey || event.altKey || showInference || showCompareModal) return
+        const target = event.target
+        if (!(target instanceof Element) || target.closest('input, textarea, select, [role="textbox"], [role="combobox"], dialog') ||
+          (target instanceof HTMLElement && target.isContentEditable)) return
+        event.preventDefault()
+        openShortcuts(target)
+      }}
+    >
+      <dialog
+        ref={shortcutDialogRef}
+        className="keyboard-shortcuts"
+        aria-labelledby="keyboard-shortcuts-heading"
+        onClose={restoreShortcutFocus}
+        onCancel={event => {
+          event.preventDefault()
+          closeShortcuts()
+        }}
+      >
+        <div className="keyboard-shortcuts-header">
+          <h2 id="keyboard-shortcuts-heading">Keyboard shortcuts</h2>
+          <button
+            ref={shortcutCloseRef}
+            type="button"
+            className="toolbar-btn"
+            onClick={closeShortcuts}
+          >
+            Close
+          </button>
+        </div>
+        <dl>
+          <dt><kbd>?</kbd></dt><dd>Show shortcuts while focused in the workspace</dd>
+          <dt><kbd>Enter</kbd> or <kbd>Space</kbd></dt><dd>Inspect a focused node in 2D</dd>
+          <dt><kbd>R</kbd></dt><dd>Reset the camera when the 3D canvas is focused</dd>
+          <dt><kbd>Space</kbd></dt><dd>Play or pause the Full Tour when not on a control</dd>
+          <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Go to the previous or next Full Tour step</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Close a dialog or dismiss Compare suggestions</dd>
+        </dl>
+      </dialog>
       {showInference && (
         <Suspense fallback={<span role="status" className="inference-loading">Loading model tour…</span>}>
           <InferenceWalkthrough
@@ -1365,9 +1461,23 @@ export default function DiagramView({ model }: { model: string }) {
         {/* Right: Viewport Controls, Compare, Share & Export Menu */}
         <div className="toolbar-right-group">
           <button
+            ref={shortcutButtonRef}
+            type="button"
+            className="toolbar-btn toolbar-icon-only"
+            aria-label="Keyboard shortcuts"
+            aria-haspopup="dialog"
+            title="Keyboard shortcuts (?)"
+            onClick={event => openShortcuts(event.currentTarget)}
+          >
+            <span aria-hidden="true">?</span>
+          </button>
+          <button
             type="button"
             className="toolbar-btn btn-compare"
-            onClick={() => setShowCompareModal(true)}
+            onClick={event => {
+              compareTriggerRef.current = event.currentTarget
+              setShowCompareModal(true)
+            }}
             title="Compare with another architecture"
           >
             <CompareIcon size={13} /> Compare
@@ -1619,6 +1729,7 @@ export default function DiagramView({ model }: { model: string }) {
             onPointerDown={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation()
+              tourTriggerRef.current = e.currentTarget
               setShowInference(true)
             }}
             title="Watch an animated step-by-step live explanation of this model"
@@ -1839,6 +1950,7 @@ export default function DiagramView({ model }: { model: string }) {
                 <div className="compare-input-wrap">
                   <input
                     id="compare-model-input"
+                    ref={compareInputRef}
                     type="text"
                     role="combobox"
                     aria-autocomplete="list"
@@ -1860,7 +1972,9 @@ export default function DiagramView({ model }: { model: string }) {
                       setCompareHighlightIdx(-1)
                       setShowCompareSuggestions(true)
                     }}
-                    onFocus={() => setShowCompareSuggestions(true)}
+                    onFocus={() => {
+                      if (!placingCompareFocus.current) setShowCompareSuggestions(true)
+                    }}
                     onBlur={() => setShowCompareSuggestions(false)}
                     onKeyDown={e => {
                       if (e.key === 'ArrowDown' && compareSuggestions.length > 0) {

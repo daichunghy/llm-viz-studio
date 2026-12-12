@@ -353,6 +353,7 @@ describe('unified interactive diagram viewer test', () => {
     const liveBtn = container.querySelector<HTMLButtonElement>('.interactive-stage > .stage-live-cta')!
     expect(liveBtn).not.toBeNull()
     expect(liveBtn.textContent?.trim()).toBe('Watch Live Explanation')
+    expect(document.activeElement).toBe(attention())
     await act(async () => {
       liveBtn.click()
     })
@@ -365,6 +366,8 @@ describe('unified interactive diagram viewer test', () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Close tour"]')?.click()
     })
+    expect(container.querySelector('dialog.inference-dialog')).toBeNull()
+    expect.soft(document.activeElement).toBe(liveBtn)
 
     await act(async () => {
       root.unmount()
@@ -545,11 +548,44 @@ describe('unified interactive diagram viewer test', () => {
 
     // 3. Compare modal debounces input & renders Vision comparison rows
     const compareBtn = container.querySelector<HTMLButtonElement>('.btn-compare')!
+    const shortcutsBtn = container.querySelector<HTMLButtonElement>('[aria-label="Keyboard shortcuts"]')!
+    const shortcuts = () => container.querySelector<HTMLDialogElement>('dialog.keyboard-shortcuts')
+    const pressQuestion = (target: Element, modifiers: KeyboardEventInit = {}) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, ...modifiers }))
+
+    expect(shortcutsBtn).not.toBeNull()
+    await act(async () => {
+      compareBtn.focus()
+      pressQuestion(compareBtn, { ctrlKey: true })
+    })
+    expect(shortcuts()?.open).toBe(false)
+    await act(async () => { pressQuestion(compareBtn) })
+    const shortcutClose = shortcuts()!.querySelector<HTMLButtonElement>('button')!
+    expect(shortcuts()?.open).toBe(true)
+    expect(document.activeElement).toBe(shortcutClose)
+    await act(async () => escapeShortcutDialog())
+    expect(shortcuts()?.open).toBe(false)
+    expect(document.activeElement).toBe(compareBtn)
+    await act(async () => shortcutsBtn.click())
+    expect(shortcuts()?.open).toBe(true)
+    await act(async () => shortcutClose.click())
+    expect(document.activeElement).toBe(shortcutsBtn)
+
+    function escapeShortcutDialog() {
+      const dialog = shortcuts()!
+      if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close()
+    }
     await act(async () => {
       compareBtn.click()
     })
     const configRequestsBeforePartialSearch = configRequests.length
     const compareInput = container.querySelector<HTMLInputElement>('#compare-model-input')!
+    expect.soft(document.activeElement).toBe(compareInput)
+    await act(async () => {
+      pressQuestion(compareInput)
+      pressQuestion(container.querySelector('button[aria-label="Close Comparison"]')!)
+    })
+    expect(shortcuts()?.open).toBe(false)
     await act(async () => {
       setNativeInputValue(compareInput, 'qwen')
     })
@@ -613,6 +649,24 @@ describe('unified interactive diagram viewer test', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(container.querySelector('.compare-modal')).toBeNull()
+    expect.soft(document.activeElement).toBe(compareBtn)
+
+    await act(async () => compareBtn.click())
+    const reopenedCompare = container.querySelector<HTMLInputElement>('#compare-model-input')!
+    expect.soft(document.activeElement).toBe(reopenedCompare)
+    await act(async () => {
+      reopenedCompare.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(container.querySelector('.compare-modal')).toBeNull()
+    expect.soft(document.activeElement).toBe(compareBtn)
+
+    for (const closeSelector of ['button[aria-label="Close Comparison"]', '.compare-modal-backdrop']) {
+      await act(async () => compareBtn.click())
+      expect.soft(document.activeElement).toBe(container.querySelector('#compare-model-input'))
+      await act(async () => container.querySelector<HTMLElement>(closeSelector)!.click())
+      expect(container.querySelector('.compare-modal')).toBeNull()
+      expect.soft(document.activeElement).toBe(compareBtn)
+    }
 
     await act(async () => {
       root.unmount()

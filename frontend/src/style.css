@@ -1467,6 +1467,52 @@ code {
   to { opacity: 1; transform: translate(-50%, 0); }
 }
 
+/* Workspace keyboard help */
+.keyboard-shortcuts {
+  color: var(--text-main);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 16px;
+}
+
+.keyboard-shortcuts::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.keyboard-shortcuts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.keyboard-shortcuts-header h2 {
+  font-size: 18px;
+  margin: 0;
+}
+
+.keyboard-shortcuts dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 14px;
+  align-items: start;
+  margin: 14px 0 0;
+}
+
+.keyboard-shortcuts dd { margin: 0; }
+
+.keyboard-shortcuts kbd {
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-surface-subtle);
+  padding: 1px 4px;
+  white-space: nowrap;
+}
+
 /* Compare Modal */
 .compare-modal-backdrop {
   position: fixed;
