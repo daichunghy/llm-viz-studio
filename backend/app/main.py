@@ -258,15 +258,16 @@ def _graph_cached(model: str, rep_layer: int | None = None):
 @app.get("/api/v1/models/graph")
 def graph(model: str = Query(...), layer: int | None = Query(None, ge=0, le=10000)):
     validate(model)
-    g = _graph_cached(model)
     if layer is not None:
         full = _graph_cached(model, rep_layer=layer)
         block = [n for n in full.nodes if n.level == 2]
-        edges = [e for e in full.edges if e.src in {n.id for n in block} | {"blocks", "vision_blocks"} or e.dst in {n.id for n in block}]
+        block_ids = {node.id for node in block}
+        # An edge in a standalone layer is drawable only when both endpoints are returned.
+        edges = [edge for edge in full.edges if edge.src in block_ids and edge.dst in block_ids]
         return {"model_id": model, "layer": layer, "confidence": full.confidence,
                 "metadata_source": full.metadata_source, "metadata_note": full.metadata_note,
                 "nodes": [n.model_dump() for n in block], "edges": [e.model_dump() for e in edges]}
-    return g.model_dump()
+    return _graph_cached(model).model_dump()
 
 @app.get("/api/v1/models/tensors")
 def tensors(model: str = Query(...), layer: int | None = Query(None, ge=0, le=10000), limit: int = Query(500, ge=1, le=5000)):
