@@ -422,10 +422,19 @@ async function resolveEvidenceUncached(repoId: string, opts: LoadEvidenceOptions
 
   // Case B: Multi-component repo (Diffusers model_index.json or Sentence-Transformers modules.json) + subcomponent configs
   const componentFolders: string[] = []
+  const declaredWeightComponents: string[] = []
   if (modelIndex) {
     for (const k of Object.keys(modelIndex)) {
-      if (!SKIP_MODEL_INDEX_KEYS.has(k) && !k.startsWith('_') && Array.isArray(modelIndex[k])) {
+      const descriptor = modelIndex[k]
+      if (
+        !SKIP_MODEL_INDEX_KEYS.has(k) &&
+        !k.startsWith('_') &&
+        Array.isArray(descriptor) &&
+        typeof descriptor[0] === 'string' && descriptor[0].trim() &&
+        typeof descriptor[1] === 'string' && descriptor[1].trim()
+      ) {
         componentFolders.push(k)
+        declaredWeightComponents.push(k)
       }
     }
   }
@@ -437,8 +446,8 @@ async function resolveEvidenceUncached(repoId: string, opts: LoadEvidenceOptions
     }
   }
 
+  const needComponentWeights = safeTensorsSource === 'none'
   if (componentFolders.length > 0) {
-    const needComponentWeights = safeTensorsSource === 'none'
     await Promise.all(
       componentFolders.map(async comp => {
         if (!needComponentWeights) {
@@ -583,6 +592,15 @@ async function resolveEvidenceUncached(repoId: string, opts: LoadEvidenceOptions
   const schedule = parseBlockSchedule(weightMap, tensorMeta, safeTensorsSource)
   const algebra = computeShapeAlgebra({ rawConfig, subConfigs, schedule, tensorMeta })
   const inventory = buildInventoryFromEvidence(weightMap, tensorMeta, probedShards, safeTensorsSource)
+  if (needComponentWeights) {
+    const names = Object.keys(weightMap)
+    const missing = declaredWeightComponents.filter(comp => !names.some(name => name.startsWith(`${comp}.`)))
+    if (missing.length > 0) {
+      inventory.coverage.missingWeightComponents = missing
+      if (inventory.coverage.confidence === 'verified') inventory.coverage.confidence = 'partial'
+      inventory.note = `${inventory.note ?? 'Checkpoint inventory'}. No weights found for: ${missing.join(', ')}.`
+    }
+  }
 
   return {
     repoId,

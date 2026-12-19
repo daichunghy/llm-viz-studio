@@ -433,7 +433,9 @@ export function buildStructuralArchSpec(
     notes: noteParts,
   }
 
-  const complete = opts?.coverage ? opts.coverage.shardsNotInspected === 0 : true
+  const complete = opts?.coverage
+    ? opts.coverage.shardsNotInspected === 0 && !opts.coverage.missingWeightComponents?.length
+    : true
   const domainInfo = classifyDomainArchitecture({
     rawConfig: rawCfg,
     modelIndex: modelIdx,

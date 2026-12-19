@@ -57,6 +57,8 @@ export interface MetadataCoverage {
   tensorsWithoutShapeMetadata: number
   shardsInspected: number
   shardsNotInspected: number
+  /** Declared model components for which no checkpoint weights were found. */
+  missingWeightComponents?: string[]
   confidence: ConfidenceLevel
   modelRevision: string
 }
