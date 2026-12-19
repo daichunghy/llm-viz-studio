@@ -150,6 +150,50 @@ def build_graph(model_id: str, spec, tensors: list, available: bool, note: str |
     def E(src, dst, kind="data", conf="verified"):
         g.edges.append(GraphEdge(src=src, dst=dst, kind=kind, confidence=conf))
 
+    if modality == "encoder_decoder" and mt in {"t5", "mt5", "umt5", "longt5"} and spec.encoder_decoder:
+        encoder_decoder = spec.encoder_decoder
+        g.layers = list(range(encoder_decoder.decoder_layers))
+        shared = [t for t in tensors if t.name == "shared.weight"] if available else []
+        head = _group(tensors, None, "lm_head") if available else []
+        N("embed", "Shared token embeddings", "embedding", ts=shared,
+          in_dim=spec.vocab_size, out_dim=spec.hidden_size, conf="verified" if shared else "config")
+
+        for stack, size, width in (
+            ("encoder", encoder_decoder.encoder_layers, encoder_decoder.encoder_hidden_size),
+            ("decoder", encoder_decoder.decoder_layers, encoder_decoder.decoder_hidden_size),
+        ):
+            blocks = f"{stack}_blocks"
+            N(blocks, f"{stack.capitalize()} layers ×{size}", "block", collapsed=size,
+              in_dim=width, out_dim=width, conf="config")
+            E("embed", blocks, conf="config")
+            index = rep_layer if rep_layer is not None else 0
+            if 0 <= index < size:
+                representative = f"{stack}_block:{index}"
+                prefix = f"{stack}.block.{index}."
+                layer_tensors = [t for t in tensors if t.name.startswith(prefix)] if available else []
+                N(representative, f"{stack.capitalize()} layer {index}", "block", level=2,
+                  parent=blocks, layer=index, ts=layer_tensors, in_dim=width, out_dim=width,
+                  conf="verified" if layer_tensors else "config")
+                E(representative, blocks, conf="config")
+
+        N("encoder_memory", "Encoder memory for cross-attention", "cross_attention",
+          in_dim=encoder_decoder.encoder_hidden_size, conf="config")
+        E("encoder_blocks", "encoder_memory", conf="config")
+        E("encoder_memory", "decoder_blocks", conf="config")
+        N("lm_head", "LM head", "head", component="head", ts=head,
+          in_dim=encoder_decoder.decoder_hidden_size, out_dim=spec.vocab_size,
+          conf="verified" if head else "config")
+        E("decoder_blocks", "lm_head", conf="config")
+
+        attached = {tensor.name for node in g.nodes for tensor in node.tensors}
+        g.unknowns = [name for name in g.unknowns if name not in attached]
+        g.tied_note = (
+            "LM head uses shared embeddings"
+            if spec.tied_embeddings and shared and not head else None
+        )
+        g.confidence = "partial"  # Stack overview; internal operators are not inferred here.
+        return g
+
     def _build_vision_section() -> str | None:
         v_spec = getattr(spec, "vision", None)
         if not v_spec:
