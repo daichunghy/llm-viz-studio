@@ -343,9 +343,33 @@ def build_graph(model_id: str, spec, tensors: list, available: bool, note: str |
     E(bp, "blocks")
     fin = _group(tensors, None, "final_norm")
     N("final_norm", "Final normalization", "norm", component="text", ts=fin, conf="verified" if fin else "config")
-    head = _group(tensors, None, "lm_head")
-    N("lm_head", "LM head", "head", component="head", ts=head, in_dim=spec.hidden_size, out_dim=spec.vocab_size,
-      conf="verified" if head else "inferred", ev="tied embeddings" if (available and not head) else "")
+    encoder_head = getattr(spec, "encoder_head_type", None) if modality == "encoder_only" else None
+    if encoder_head == "classifier":
+        # A bare classifier.weight is shared by text and vision checkpoint conventions.
+        # In an encoder-only text graph, attach only the task output projection here.
+        output_names = {"classifier", "classifier.out_proj", "score", "qa_outputs"}
+        labels = spec.num_labels
+        classifier = [
+            tensor for tensor in tensors
+            if tensor.name.rsplit(".", 1)[0] in output_names
+            and (
+                (tensor.name.endswith(".weight") and tensor.shape == [labels, spec.hidden_size])
+                or (tensor.name.endswith(".bias") and tensor.shape == [labels])
+            )
+        ]
+        N("encoder_classifier", "Classifier", "head", component="head", ts=classifier,
+          in_dim=spec.hidden_size, out_dim=labels, conf="verified" if classifier else "config")
+        E("blocks", "encoder_classifier", conf="verified" if classifier else "config")
+    elif modality == "encoder_only" and encoder_head != "masked_lm":
+        pooler = _group(tensors, None, "encoder_pooler")
+        if pooler:
+            N("encoder_pooler", "Encoder pooler", "head", component="head", ts=pooler,
+              in_dim=spec.hidden_size, out_dim=spec.hidden_size)
+            E("blocks", "encoder_pooler")
+    else:
+        head = _group(tensors, None, "lm_head")
+        N("lm_head", "LM head", "head", component="head", ts=head, in_dim=spec.hidden_size, out_dim=spec.vocab_size,
+          conf="verified" if head else "inferred", ev="tied embeddings" if (available and not head) else "")
 
     pre = f"{bp}:"
     # Block internals (only if tensor evidence exists for this layer)
