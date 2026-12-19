@@ -1006,6 +1006,32 @@ def _smol_rope_layers(cfg: dict, layers: int) -> list[bool] | None:
     return None
 
 
+def _get_layer_types(cfg: dict, model_type: str, layers: int) -> list[str] | None:
+    layer_types = cfg.get("layer_types")
+    if isinstance(layer_types, list):
+        return layer_types
+    if model_type == "jamba":
+        raw_schedule = cfg.get("layers_block_type")
+        period, offset = cfg.get("attn_layer_period"), cfg.get("attn_layer_offset")
+        if isinstance(raw_schedule, list):
+            return raw_schedule
+        if type(period) is int and type(offset) is int and period > 0 and 0 <= offset < period:
+            return ["attention" if i % period == offset else "mamba" for i in range(layers)]
+    return None
+
+
+def _growing_kv_attention_layers(model_type: str, layers: int, layer_types: list[str], *, has_delta: bool = False) -> int:
+    if model_type in ("mamba", "mamba2", "falcon_mamba"):
+        return 0
+    # Unknown layers retain the existing estimate; only documented recurrent blocks are excluded.
+    recurrent = sum(
+        t in ("ssm", "mamba", "mamba2")
+        or (t == "linear_attention" and (has_delta or model_type == "jamba"))
+        for t in layer_types[:layers]
+    )
+    return layers - recurrent
+
+
 def _parse_text_spec(
     cfg: dict,
     outer_cfg: dict,
@@ -1311,7 +1337,7 @@ def _parse_text_spec(
         else (True if tied_val is None else bool(tied_val))
     )
 
-    layer_types = cfg.get("layer_types") if isinstance(cfg.get("layer_types"), list) else None
+    layer_types = _get_layer_types(cfg, model_type, layers)
     if layer_types is None and model_type == "modernbert" and isinstance(cfg.get("global_attn_every_n_layers"), int) and cfg["global_attn_every_n_layers"] > 1:
         n_every = cfg["global_attn_every_n_layers"]
         layer_types = ["full_attention" if i % n_every == 0 else "sliding_attention" for i in range(layers)]
@@ -1385,9 +1411,17 @@ def _build_domain_arch_spec(raw_cfg: dict, name: str, entry: dict, cls: DomainCl
     vocab = int(vocab_raw) if isinstance(vocab_raw, int) and vocab_raw > 0 else None
     est = max(1, layers * (4 * hidden * hidden + 2 * hidden * inter) + (vocab or 0) * hidden)
     modality = "vlm" if entry["domainFamily"] == "multimodal" else ("vision" if entry["domainFamily"] == "vision" else "encoder_only")
+    model_type = str(raw_cfg.get("model_type") or entry["id"])
+    kv_heads = int(_get(raw_cfg, "num_key_value_heads", default=heads) or heads)
+    kv_bytes = 0
+    # The composable Jamba route still has attention; keep its rendering modality unchanged.
+    if model_type.lower() == "jamba":
+        layer_types = _get_layer_types(raw_cfg, "jamba", layers) or []
+        kv_head_dim = _resolve_scalar_or_last_int(raw_cfg.get("head_dim")) or hidden // heads
+        kv_bytes = 4 * kv_heads * kv_head_dim * _growing_kv_attention_layers("jamba", layers, layer_types)
     return ArchSpec(
         name=name,
-        model_type=str(raw_cfg.get("model_type") or entry["id"]),
+        model_type=model_type,
         architecture=str((raw_cfg.get("architectures") or [raw_cfg.get("_class_name") or entry["title"]])[0]),
         modality=modality,
         param_source=ParamSource.CONFIG_ESTIMATE.value,
@@ -1400,7 +1434,7 @@ def _build_domain_arch_spec(raw_cfg: dict, name: str, entry: dict, cls: DomainCl
         attention=Attention(
             kind="MHA",
             num_heads=heads,
-            num_kv_heads=int(_get(raw_cfg, "num_key_value_heads", default=heads) or heads),
+            num_kv_heads=kv_heads,
             head_dim=head_dim,
             qk_norm=bool(raw_cfg.get("qk_norm")),
             attention_bias=True,
@@ -1411,7 +1445,7 @@ def _build_domain_arch_spec(raw_cfg: dict, name: str, entry: dict, cls: DomainCl
         total_params=est,
         active_params=est,
         embed_params=(vocab * hidden) if vocab else 0,
-        kv_cache_per_token_bytes=0,
+        kv_cache_per_token_bytes=kv_bytes,
         domain_classification=cls,
         per_layer_schedule=sched,
         quantization=cls.quantization,
@@ -1705,5 +1739,5 @@ def _estimate_params(s: ArchSpec, extra_attn_sublayers: int = 0) -> None:
         per_layer = a.mla.kv_lora_rank + a.mla.qk_rope_head_dim
     else:
         per_layer = 2 * a.num_kv_heads * a.head_dim
-    recurrent = types.count("linear_attention") if s.delta else 0
-    s.kv_cache_per_token_bytes = 2 * (s.num_layers - recurrent) * per_layer
+    attn_layers = _growing_kv_attention_layers(s.model_type.lower(), s.num_layers, types, has_delta=s.delta is not None)
+    s.kv_cache_per_token_bytes = 2 * attn_layers * per_layer

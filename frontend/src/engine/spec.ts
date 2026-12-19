@@ -491,6 +491,18 @@ function ffnParams(s: ArchSpec, intermediate: number): number {
   return 2 * h * intermediate + (s.mlp_bias ? intermediate + h : 0)
 }
 
+function growingKvAttentionLayers(s: ArchSpec): number {
+  const modelType = s.model_type.toLowerCase()
+  if (modelType === 'mamba' || modelType === 'mamba2' || modelType === 'falcon_mamba') return 0
+
+  // Only documented recurrent blocks are excluded; undeclared layers keep the existing estimate.
+  const recurrent = s.layer_types?.slice(0, s.num_layers).filter(t =>
+    t === 'ssm' || t === 'mamba' || t === 'mamba2' ||
+    (t === 'linear_attention' && (s.delta != null || modelType === 'jamba'))
+  ).length ?? 0
+  return s.num_layers - recurrent
+}
+
 export function computeKvCachePerTokenBytes(s: ArchSpec, dtypeBytes = 2): number {
   if (s.modality === 'vision' || s.modality === 'encoder_only') return 0
   const a = s.attention
@@ -500,8 +512,7 @@ export function computeKvCachePerTokenBytes(s: ArchSpec, dtypeBytes = 2): number
   if (s.modality === 'encoder_decoder' && s.encoder_decoder) {
     return s.encoder_decoder.decoder_layers * 2 * s.encoder_decoder.decoder_kv_heads * a.head_dim * dtypeBytes
   }
-  const recurrent = s.delta ? s.layer_types?.filter(t => t === 'linear_attention').length ?? 0 : 0
-  return (s.num_layers - recurrent) * perLayer * dtypeBytes
+  return growingKvAttentionLayers(s) * perLayer * dtypeBytes
 }
 
 function buildKvCacheNote(
@@ -521,6 +532,9 @@ function buildKvCacheNote(
     parts.push(`MLA latent (${s.attention.mla.kv_lora_rank} + ${s.attention.mla.qk_rope_head_dim} dims/layer)`)
   }
   if (s.delta) parts.push('Attention KV only, excludes recurrent and indexer state')
+  else if (s.modality !== 'encoder_decoder' && growingKvAttentionLayers(s) < s.num_layers) {
+    parts.push('Growing self-attention KV only; excludes fixed recurrent state')
+  }
   if (s.attention.sliding_window) {
     parts.push(
       s.attention.sliding_pattern

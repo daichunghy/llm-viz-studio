@@ -80,7 +80,7 @@ User Input (HF URL or org/repo)
   - `'post'`: `olmo2` (`POST_NORM_MODEL_TYPES`).
   - `'sandwich'`: `gemma2`, `gemma3`, `gemma3_text` (`SANDWICH_NORM_MODEL_TYPES`).
   - `'pre'`: default pre-normalization across modern decoders.
-- **KV Cache per Token:** Calculated from `num_layers`, `num_kv_heads`, `head_dim` (or `kv_lora_rank + qk_rope_head_dim` for MLA), `kv_cache_dtype` (`BF16`/`F16`/`F32`/`FP8`), factoring in hybrid layer counts when applicable.
+- **KV Cache per Token:** Calculated from the number of self-attention layers, `num_kv_heads`, `head_dim` (or `kv_lora_rank + qk_rope_head_dim` for MLA), and the cache element width. Pure Mamba/Mamba-2/Falcon-Mamba have no growing KV cache. Jamba uses a declared layer schedule, or its documented attention offset and period when both are provided. Fixed recurrent state is separate and is not estimated by this metric. Undeclared layers retain the existing attention estimate.
 
 ---
 

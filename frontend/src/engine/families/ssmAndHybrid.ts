@@ -18,12 +18,21 @@ export const ssmAndHybridFamily: ArchFamilyPlugin = {
   applyTextOverrides({ mt, cfg, layers }) {
     const patternRaw = cfg.hybrid_override_pattern ?? cfg.layers_block_type ?? cfg.layer_types
     let layerTypes: string[] | null = Array.isArray(cfg.layer_types) ? cfg.layer_types : null
-    if (!layerTypes && typeof patternRaw === 'string' && patternRaw.length > 0) {
+    if (!layerTypes && mt === 'jamba' && Array.isArray(cfg.layers_block_type)) {
+      layerTypes = cfg.layers_block_type
+    } else if (!layerTypes && typeof patternRaw === 'string' && patternRaw.length > 0) {
       layerTypes = patternRaw.split('').map((ch: string) =>
         ch === '*' || ch === 'A' ? 'attention' : ch === 'M' || ch === 'S' ? 'ssm' : 'mlp'
       )
     } else if (!layerTypes && mt.startsWith('lfm') && layers) {
       layerTypes = Array.from({ length: layers }, (_, i) => (i % 4 === 2 ? 'full_attention' : 'short_conv'))
+    }
+    if (!layerTypes && mt === 'jamba' && layers) {
+      const period = cfg.attn_layer_period
+      const offset = cfg.attn_layer_offset
+      if (Number.isInteger(period) && Number.isInteger(offset) && period > 0 && offset >= 0 && offset < period) {
+        layerTypes = Array.from({ length: layers }, (_, i) => (i % period === offset ? 'attention' : 'mamba'))
+      }
     }
     const isPureSsm = mt === 'mamba' || mt === 'mamba2' || mt === 'falcon_mamba' || mt.startsWith('rwkv') || mt === 'xlstm'
     return {
